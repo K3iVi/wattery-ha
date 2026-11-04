@@ -235,6 +235,11 @@ async def main():
         srv['bodies'].append((token, body))
         return 200, {'ok': True, 'nextPollS': 0.3, 'accepted': len(body['reads']), 'serverTime': time.time()}
     api.make_post = lambda h, base_url=None: post
+    import custom_components.wattery.day as cday   # den a výdělky (0.7.0): bez dotazů na produkční server
+
+    async def no_day(path, token, params=None):
+        return 404, {'ok': False, 'error': 'no-spot'}
+    cday.make_get = lambda h, base_url=None: no_day
 
     flow = hass.config_entries.flow
     res = await flow.async_init('wattery', context={'source': 'user'})
@@ -266,8 +271,8 @@ async def main():
     await hass.async_block_till_done()
     gx_entry = next(e for e in hass.config_entries.async_entries('wattery') if e.data.get('conn') == 'gx_mqtt')
     ents = er.async_entries_for_config_entry(er.async_get(hass), gx_entry.entry_id)
-    check('GX: senzor stavu + plánu, kalendář plánu, přepínač řízení',
-          sorted(e.domain for e in ents) == ['calendar', 'sensor', 'sensor', 'switch'], ents)
+    check('GX: senzor stavu + plánu + 4 výdělků, kalendář plánu, přepínač řízení',
+          sorted(e.domain for e in ents) == ['calendar'] + ['sensor'] * 6 + ['switch'], ents)
     runner = gx_entry.runtime_data.runner
 
     def mqtt_reads(tok):
@@ -346,8 +351,8 @@ async def main():
     await hass.async_block_till_done()
     ent_entry = next(e for e in hass.config_entries.async_entries('wattery') if e.data.get('conn') == 'ha_entities')
     ents = er.async_entries_for_config_entry(reg, ent_entry.entry_id)
-    check('entity: senzory stavu a plánu + kalendář plánu, bez přepínače řízení',
-          sorted(e.domain for e in ents) == ['calendar', 'sensor', 'sensor'], ents)
+    check('entity: senzory stavu, plánu a výdělků + kalendář plánu, bez přepínače řízení',
+          sorted(e.domain for e in ents) == ['calendar'] + ['sensor'] * 6, ents)
     tok = ent_entry.data['token']
 
     def ha_reads():

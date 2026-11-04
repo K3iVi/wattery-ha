@@ -5,3 +5,14 @@ get_plan:
       selector:
         config_entry:
           integration: wattery
+get_day:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: wattery
+    date:
+      required: false
+      selector:
+        date:

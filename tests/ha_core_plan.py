@@ -92,6 +92,11 @@ async def main():
             out['plan'] = srv['plan']
         return 200, out
     api.make_post = lambda h, base_url=None: post
+    import custom_components.wattery.day as cday   # den a výdělky (0.7.0): bez dotazů na produkční server
+
+    async def no_day(path, token, params=None):
+        return 404, {'ok': False, 'error': 'no-spot'}
+    cday.make_get = lambda h, base_url=None: no_day
 
     res = await hass.config_entries.flow.async_init('wattery', context={'source': 'user'})
     res = await hass.config_entries.flow.async_configure(res['flow_id'], {'next_step_id': 'solarman'})

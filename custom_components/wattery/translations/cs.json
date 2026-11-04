@@ -112,6 +112,18 @@
           "no_export": "Bez přetoku",
           "self_use": "Samospotřeba"
         }
+      },
+      "gain_last_day": {
+        "name": "Výdělek z obchodování za poslední den"
+      },
+      "gain_month": {
+        "name": "Výdělek z obchodování tento měsíc"
+      },
+      "gain_total": {
+        "name": "Výdělek z obchodování celkem"
+      },
+      "balance_today": {
+        "name": "Bilance se sítí dnes"
       }
     },
     "switch": {
@@ -141,6 +153,20 @@
         "config_entry_id": {
           "name": "Připojení",
           "description": "Jen toto připojení wattery (bez výběru všechna)."
+        }
+      }
+    },
+    "get_day": {
+      "name": "Den a výdělky",
+      "description": "Vrátí graf dne od wattery po čtvrthodinách (ceny, SOC, nákup a prodej, výroba, spotřeba — plán i skutečnost) a výdělky z obchodování (poslední den, měsíc, celkem). Jen čtení.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Připojení",
+          "description": "Jen toto připojení wattery (bez výběru všechna)."
+        },
+        "date": {
+          "name": "Den",
+          "description": "Včera, dnes nebo zítra (bez výběru dnes)."
         }
       }
     }

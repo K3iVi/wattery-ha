@@ -1,4 +1,5 @@
-"""Senzory: stav lokálního spojení (online / chyba / odpojeno) a plán baterie (0.6.0, A9 — akce teď + atributy)."""
+"""Senzory: stav lokálního spojení (online / chyba / odpojeno), plán baterie (0.6.0, A9 — akce teď + atributy)
+a výdělky z obchodování a bilance dneška (0.7.0, `day.py`)."""
 from __future__ import annotations
 
 import time
@@ -8,6 +9,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import WatteryConfigEntry, device_info
 from .const import CONF_SN
@@ -15,11 +17,16 @@ from .edge import ERROR, ONLINE, PLAN_ACTIONS, REVOKED, STARTING, plan_slot, pla
 from .plan_entity import PlanEntity, iso
 
 PLAN_NEXT = 6                 # kolik dalších oken v atributu `next`
+# Výdělky (klíč → cesta v odpovědi /api/edge/v1/day): přínos obchodování = proti stejné baterii bez obchodování,
+# jen dny spočtené přesně po čtvrthodinách; bilance dneška = prodej − nákup do teď (naměřeno).
+MONEY = {'gain_last_day': ('earnings', 'lastDay', 'gainCzk'), 'gain_month': ('earnings', 'month', 'gainCzk'),
+         'gain_total': ('earnings', 'total', 'gainCzk'), 'balance_today': ('balance', 'soFarCzk')}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WatteryConfigEntry,
                             async_add_entities: AddEntitiesCallback) -> None:
-    async_add_entities([WatteryStatusSensor(entry), WatteryPlanSensor(entry)])
+    async_add_entities([WatteryStatusSensor(entry), WatteryPlanSensor(entry),
+                        *(WatteryMoneySensor(entry, k) for k in MONEY)])
 
 
 class WatteryPlanSensor(PlanEntity, SensorEntity):
@@ -107,3 +114,45 @@ class WatteryStatusSensor(SensorEntity):
             'leases': [f"{x['id']} do {datetime.fromtimestamp(x['deadline'], timezone.utc).isoformat()}"
                        for x in r.leases.values()],
         }
+
+
+class WatteryMoneySensor(CoordinatorEntity, SensorEntity):
+    """Výdělek z obchodování (včera / měsíc / celkem) nebo bilance dneška se sítí, Kč. Zdroj: server wattery."""
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 0
+    _attr_icon = 'mdi:cash-multiple'
+
+    def __init__(self, entry: WatteryConfigEntry, key: str) -> None:
+        super().__init__(entry.runtime_data.day)
+        sn = entry.data[CONF_SN]
+        self._path = MONEY[key]
+        self._attr_translation_key = key
+        self._attr_unique_id = f'{sn}_{key}'
+        self._attr_device_info = device_info(sn)
+
+    def _node(self, depth: int):
+        x = self.coordinator.data
+        for k in self._path[:depth]:
+            x = x.get(k) if isinstance(x, dict) else None
+        return x
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self):
+        return self._node(len(self._path))
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return (self.coordinator.data or {}).get('currency') or 'CZK'
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        n = self._node(len(self._path) - 1) or {}
+        if self._path[0] == 'balance':
+            return {'day_plan': n.get('dayPlanCzk')}      # naměřeno do teď + plán do půlnoci (odhad)
+        return {k2: n.get(k1) for k1, k2 in (('netCzk', 'grid_balance'), ('days', 'days'), ('date', 'date'),
+                                              ('from', 'since')) if k1 in n}

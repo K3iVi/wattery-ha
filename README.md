@@ -130,6 +130,21 @@ automation:
       - action: script.nabijeni_ze_site      # váš skript pro střídač
 ```
 
+## Verze 0.7.0 — den a výdělky
+
+Jednou za 5 minut si Home Assistant stáhne od wattery stejná data, jaká ukazuje graf dne a Výnosy na
+spot.wattery.cz (jen čtení, stejným spojením, nic dalšího se nenastavuje):
+
+- **Senzory výdělků (Kč)** — výdělek z obchodování za poslední dokončený den, tento měsíc a celkem (přínos řízení
+  proti stejné baterii bez obchodování, stejné číslo jako ve wattery a ve faktuře; atributy `grid_balance` =
+  bilance se sítí, `days`, `date` / `since`) a bilance se sítí dnes (prodej − nákup do teď, atribut `day_plan` =
+  odhad na celý den s plánem). Dnešní výdělek wattery spočte v noci, ráno je u posledního dne.
+- **Služba `wattery.get_day`** — celý den po čtvrthodinách (ceny nákup / prodej / spot, SOC, nákup a prodej,
+  výroba, spotřeba — plán i skutečnost) a výdělky; volitelně `date` (včera / dnes / zítra). Vhodné pro kartu
+  s grafem.
+
+Bez zapnutého obchodování ve wattery jsou senzory výdělků nedostupné; lokální spojení to neovlivní.
+
 ---
 
 ## English
@@ -179,6 +194,10 @@ events, with `action`, `power_w`, `target_soc` in the description — use a cale
 `wattery.get_plan` service (whole plan per quarter-hour as a response). The plan survives restarts and is valid
 for 3 hours; without a new one the entities become unavailable (fall back to self-consumption).
 
+**0.7.0 — day and earnings:** every 5 minutes the integration fetches the wattery day chart and trading earnings
+(read-only): sensors *Trading gain last day / this month / total* and *Grid balance today* (CZK), and the
+`wattery.get_day` service (whole day per quarter-hour: prices, SOC, grid buy/sell, PV, load — plan and actual).
+
 ## Vývoj
 
 - `python tests/test_edge.py` — testy jádra bez Home Assistantu (čtení, řízení, offline pojistka, shoda profilu se serverem,
@@ -191,4 +210,6 @@ for 3 hours; without a new one the entities become unavailable (fall back to sel
   dongle, jiná jednotka, souběh se SolaX Modbus), opakované a nové spárování.
 - `<venv>/python tests/ha_core_plan.py` — plán baterie: senzor, kalendář, služba `wattery.get_plan`, obnova z HA
   Store, konec platnosti.
+- `<venv>/python tests/ha_core_day.py` — den a výdělky: senzory, služba `wattery.get_day`, server bez spotu
+  a nedostupný.
 - `<venv>/python tests/ha_core_e2e.py <url> <kód> <sn>` — párování a čtení proti lokálnímu serveru.

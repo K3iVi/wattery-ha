@@ -13,6 +13,9 @@ Připojení (od 0.5.0, jedna položka = jedno připojení):
 
 Plán baterie jako data (od 0.6.0): senzor „Plán baterie“ (akce teď), kalendář s okny a služba `wattery.get_plan`
 (celý plán po čtvrthodinách do skriptu). Jen čtení — kdo nechce řízení z wattery, provede plán vlastní automatizací.
+
+Den a výdělky (od 0.7.0, `day.py`): á 5 min graf dne jako na spot.wattery.cz a výdělky z obchodování — senzory
+výdělků a služba `wattery.get_day` (celý den po čtvrthodinách, např. pro kartu s grafem). Jen čtení.
 """
 from __future__ import annotations
 
@@ -27,16 +30,18 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import api
 from .const import (BACKENDS, CLIENT_VER, CONF_CERT, CONF_CONN, CONF_DEVICE, CONF_FRAMING, CONF_HOST, CONF_PASSWORD,
                     CONF_PORT, CONF_READ_PLAN, CONF_SN, CONF_SOURCE, CONF_SOURCE_DOMAIN, CONF_TLS, CONF_TOKEN,
                     CONF_UNIT, CONN_ENTITIES, CONN_GX, CONN_MODBUS_TCP, CONN_SOLARMAN, DOMAIN, SOLARMAN, VERSION)
+from .day import DayCoordinator
 from .edge import EdgeRunner, Revoked, plan_export
 from .transport_ha_entities import HaEntities, hub_prefix
 from .transport_mqtt_gx import GxMqtt
@@ -48,8 +53,11 @@ PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.CALENDAR]
 READ_ONLY_PLATFORMS = [Platform.SENSOR, Platform.CALENDAR]   # entity jiné integrace: řídit se přes ně nedá → bez přepínače
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 SERVICE_GET_PLAN = 'get_plan'
+SERVICE_GET_DAY = 'get_day'
 ATTR_ENTRY = 'config_entry_id'
+ATTR_DATE = 'date'
 GET_PLAN_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY): cv.string})
+GET_DAY_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY): cv.string, vol.Optional(ATTR_DATE): cv.date})
 STORAGE_VERSION = 1
 GX_RETRY_MIN_S, GX_RETRY_MAX_S = 10, 300     # GX nedostupné → zkusit znovu (zdvojovat do 5 min)
 
@@ -57,6 +65,7 @@ GX_RETRY_MIN_S, GX_RETRY_MAX_S = 10, 300     # GX nedostupné → zkusit znovu (
 @dataclass
 class WatteryRuntime:
     runner: EdgeRunner
+    day: DayCoordinator | None = None
     listeners: list[Callable[[], None]] = field(default_factory=list)
 
 
@@ -120,6 +129,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.services.async_register(DOMAIN, SERVICE_GET_PLAN, get_plan, schema=GET_PLAN_SCHEMA,
                                  supports_response=SupportsResponse.ONLY)
+
+    async def get_day(call: ServiceCall) -> ServiceResponse:
+        """Den po čtvrthodinách a výdělky od serveru wattery (včera / dnes / zítra); bez dat → `day: None`."""
+        want, out = call.data.get(ATTR_ENTRY), []
+        date = call.data.get(ATTR_DATE)
+        for e in _loaded(want):
+            try:
+                day = await e.runtime_data.day.day(date.isoformat() if date else None)
+            except UpdateFailed as err:
+                raise HomeAssistantError(str(err)) from err
+            out.append({'config_entry_id': e.entry_id, 'title': e.title, 'sn': e.data.get(CONF_SN), 'day': day})
+        if want and not out:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key='entry_not_loaded',
+                                         translation_placeholders={'entry': want})
+        return {'days': out}
+
+    def _loaded(want):
+        return [e for e in hass.config_entries.async_entries(DOMAIN)
+                if (not want or e.entry_id == want) and e.state is ConfigEntryState.LOADED]
+
+    hass.services.async_register(DOMAIN, SERVICE_GET_DAY, get_day, schema=GET_DAY_SCHEMA,
+                                 supports_response=SupportsResponse.ONLY)
     return True
 
 
@@ -163,7 +194,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatteryConfigEntry) -> b
                         token=data[CONF_TOKEN], sn=data[CONF_SN], read_plan=data.get(CONF_READ_PLAN) or [],
                         version=CLIENT_VER, backend=BACKENDS[conn], on_status=on_status, state=state,
                         on_persist=on_persist, transports=transports, integrations=integrations)
-    rt = WatteryRuntime(runner=runner)
+    rt = WatteryRuntime(runner=runner, day=DayCoordinator(hass, entry, data[CONF_TOKEN]))
     entry.runtime_data = rt
     await hass.config_entries.async_forward_entry_setups(entry, platforms_of(entry))
 
@@ -177,6 +208,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatteryConfigEntry) -> b
     if gx is not None:
         entry.async_create_background_task(hass, _gx_loop(gx), 'wattery-gx')
     entry.async_create_background_task(hass, loop(), 'wattery-edge')
+    entry.async_create_background_task(hass, rt.day.async_refresh(), 'wattery-day')   # první načtení bez čekání
     return True
 
 

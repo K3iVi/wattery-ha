@@ -66,6 +66,9 @@ async def main():
         async with sess.post(URL + path, json=body, headers=headers, timeout=api.HTTP_TIMEOUT) as r:
             return r.status, await r.json(content_type=None)
     api.make_post = lambda h, base_url=URL: post
+    import custom_components.wattery.day as cday   # den a výdělky (0.7.0) z lokálního serveru, ne z produkce
+    _make_get = cday.make_get
+    cday.make_get = lambda h, base_url=URL: _make_get(h, URL)
 
     res = await hass.config_entries.flow.async_init('wattery', context={'source': 'user'})
     res = await hass.config_entries.flow.async_configure(res['flow_id'], {'next_step_id': 'solarman'})

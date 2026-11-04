@@ -112,6 +112,18 @@
           "no_export": "No export",
           "self_use": "Self-consumption"
         }
+      },
+      "gain_last_day": {
+        "name": "Trading gain last day"
+      },
+      "gain_month": {
+        "name": "Trading gain this month"
+      },
+      "gain_total": {
+        "name": "Trading gain total"
+      },
+      "balance_today": {
+        "name": "Grid balance today"
       }
     },
     "switch": {
@@ -141,6 +153,20 @@
         "config_entry_id": {
           "name": "Connection",
           "description": "Only this wattery connection (all when empty)."
+        }
+      }
+    },
+    "get_day": {
+      "name": "Day and earnings",
+      "description": "Returns the wattery day chart per quarter-hour (prices, SOC, grid buy/sell, PV, load — plan and actual) and trading earnings (last day, month, total). Read-only.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Connection",
+          "description": "Only this wattery connection (all when empty)."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Yesterday, today or tomorrow (default today)."
         }
       }
     }
