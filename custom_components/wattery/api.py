@@ -23,7 +23,7 @@ def make_post(hass: HomeAssistant, base_url: str = SERVER_URL):
             try:
                 data = await r.json(content_type=None)
             except (aiohttp.ContentTypeError, ValueError):
-                data = {}
+                data = None if r.status == 200 else {}  # nečitelná 200: edge.py ji pozná (None) a nic z ní nepřevezme
             return r.status, data
     return post
 
@@ -34,6 +34,7 @@ async def pair(hass: HomeAssistant, code: str, sn: str, caps: dict | None = None
     body = {'code': code.strip().upper(), 'kind': 'ha', 'sn': sn, 'clientVer': CLIENT_VER,
             'label': 'Home Assistant', 'caps': caps or client_caps()}
     try:
-        return await make_post(hass)(PAIR_PATH, body)
+        code_http, res = await make_post(hass)(PAIR_PATH, body)
+        return code_http, res if isinstance(res, dict) else {}
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         raise ConnectionError(str(e)) from e
