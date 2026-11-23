@@ -71,7 +71,10 @@ MAX_COMMANDS = 8              # příkazů z jedné odpovědi
 MAX_RESULTS = 16              # výsledků v jednom sync (stejně jako server)
 KEEP_RESULTS = 32             # neodeslané výsledky (server nedostupný) — starší by server stejně zahodil
 SEEN_IDS = 64                 # pamatovat si posledních 64 provedených příkazů (žádný se neprovede dvakrát)
-FLUSH_ROUNDS = 3              # výsledky hned dalším sync; odpověď může nést další příkaz
+UNAUTH_N = 3                  # 401 za sebou, než se token zahodí (Revoked) …
+UNAUTH_SPAN_S = 600           # … a od první z nich aspoň 10 min (jedna 401 ze serveru nic nemaže)
+BAD_RESP_N = 5                # od 5. nečitelné odpovědi 200 za sebou platí jako prázdná
+FLUSH_ROUNDS = 3             # výsledky hned dalším sync; odpověď může nést další příkaz
 MAX_READBACK = 4              # bloků zpětného čtení po jednom zápisu (`readBack` od serveru)
 # Offline pojistka
 FALLBACK_MAX_WRITES = 6
@@ -431,6 +434,8 @@ class EdgeRunner:
         self._last_read: dict = {}           # (fc, addr, count) / (typ, jméno) → čas posledního (pokusu o) čtení
         self._last_sync = 0.0
         self._backoff_until = 0.0
+        self._unauth, self._unauth_since = 0, 0.0   # 401 za sebou (neperzistentní, jako ve firmwaru)
+        self._bad_resp = 0                          # nečitelné odpovědi 200 za sebou
         self.status = STARTING
         self.last_error: str | None = None
         self.last_sync_at: float | None = None
@@ -922,7 +927,23 @@ class EdgeRunner:
             return
         self._last_sync = now
         self._sync_failed = code >= 500       # jen výpadek serveru se počítá jako „bez spojení“ (ne odmítnutí 4xx)
+        if code != 401:
+            self._unauth = 0
+        unreadable = code == 200 and not isinstance(res, dict)
         res = res if isinstance(res, dict) else {}
+        if code == 200:
+            if not unreadable:
+                self._bad_resp = 0
+            else:
+                self._bad_resp += 1
+                if self._bad_resp < BAD_RESP_N:
+                    # server tělo přijal, odpověď nejde přečíst: odeslané výsledky platí jako doručené, hlášení pojistek
+                    # zůstávají k opakování, z odpovědi se nebere nic (řízení, pojistky, plán, předpis, příkazy)
+                    del self._pending[:len(sent)]
+                    self._set(ERROR, 'odpověď serveru nejde přečíst — nastavení beze změny')
+                    return
+                _LOGGER.warning('wattery: odpověď serveru nejde přečíst %d× za sebou — beru ji jako prázdnou',
+                                self._bad_resp)
         if report and code in (200, 400):    # přijato (fallbackAck), nebo server hlášení nechce — neposílat dokola
             if res.get('fallbackAck') != report['id']:
                 _LOGGER.info('wattery: server hlášení offline pojistky nepotvrdil (HTTP %s)', code)
@@ -968,8 +989,15 @@ class EdgeRunner:
                         self._pending.append(r)
                 del self._pending[:-KEEP_RESULTS]
         elif code == 401:
-            self._set(REVOKED, 'spojení bylo ve wattery odpojeno — spárujte znovu')
-            raise Revoked()
+            if self._unauth == 0:
+                self._unauth_since = now
+            self._unauth += 1
+            if self._unauth >= UNAUTH_N and now - self._unauth_since >= UNAUTH_SPAN_S:
+                self._set(REVOKED, 'spojení bylo ve wattery odpojeno — spárujte znovu')
+                raise Revoked()
+            # jedna 401 (chyba serveru, výměna databáze) token nemaže; do té doby jako výpadek spojení (pojistky běží)
+            self._sync_failed = True
+            self._set(ERROR, f'server modul nezná (HTTP 401, {self._unauth}× za sebou) — token zatím držím')
         elif code == 429:
             self._backoff_until = now + 60
             self._set(ERROR, 'příliš častá komunikace — zpomaluji')

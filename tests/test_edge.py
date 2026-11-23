@@ -131,12 +131,110 @@ async def unit():
 
     responses.append((401, {'ok': False}))
     clock.t += 3600
-    try:
-        await r.tick()
-        check('401 → Revoked', False, 'bez výjimky')
-    except edge.Revoked:
-        check('401 → Revoked + stav odpojeno', r.status == edge.REVOKED, r.status)
+    await r.tick()
+    check('jediná 401 → klient zůstává (ERROR, 1× za sebou), ne Revoked', r.status == edge.ERROR
+          and '401, 1×' in r.last_error, (r.status, r.last_error))
+    for dt in (3600, 3600):                       # 2. a 3. 401 po ≥ 600 s od první
+        responses.append((401, {'ok': False}))
+        clock.t += dt
+        try:
+            await r.tick()
+        except edge.Revoked:
+            break
+    check('3. 401 po ≥ 600 s → Revoked + stav odpojeno', r.status == edge.REVOKED, r.status)
     check('senzor dostával změny stavu', edge.ONLINE in statuses and edge.ERROR in statuses, statuses)
+
+
+async def auth_badresp():
+    print('— 401 (odpojení až po opakování) a nečitelná odpověď 200')
+    clock, script, posts = Clock(), [], []
+
+    async def read_block(fc, addr, count):
+        return [0] * count
+
+    async def post(path, body, token):
+        posts.append(body)
+        return script.pop(0)
+
+    def runner():
+        r = edge.EdgeRunner(read_block=read_block, post=post, token='T', read_plan=PLAN, version='t', backend='f',
+                            clock=clock)
+        r.control_enabled = True
+        return r
+
+    async def step(r, resp, dt=100.0):
+        script.append(resp)
+        clock.t += dt
+        await r.tick()
+
+    async def revoked(r, resp, dt):
+        try:
+            await step(r, resp, dt)
+        except edge.Revoked:
+            return True
+        return False
+
+    R401, OK = (401, {'ok': False}), (200, {'ok': True, 'nextPollS': 5, 'control': 'on'})
+    r = runner()
+    await step(r, R401)
+    check('1. 401 → bez odpojení, chyba se stavem „n× za sebou“', r.status == edge.ERROR and '401, 1×' in r.last_error
+          and r._token == 'T', (r.status, r.last_error))
+    check('401 platí jako výpadek spojení (pojistky)', r._sync_failed)
+    check('2. 401 po 700 s → stále bez odpojení', not await revoked(r, R401, 700) and '401, 2×' in r.last_error,
+          r.last_error)
+    check('3. 401 po ≥ 600 s od první → Revoked', await revoked(r, R401, 100) and r.status == edge.REVOKED, r.status)
+
+    r = runner()
+    await step(r, R401, 700)
+    await step(r, R401, 700)
+    await step(r, OK, 700)
+    check('200 mezi 401 čítač vynuluje (po 2. 401 + 200 další 401 je zase 1.)', not await revoked(r, R401, 700)
+          and '401, 1×' in r.last_error, r.last_error)
+    check('… a ani 2. po 700 s neodpojí', not await revoked(r, R401, 700))
+    check('… 3. po 700 s odpojí', await revoked(r, R401, 700))
+
+    r = runner()
+    await step(r, R401)
+    await step(r, R401)
+    check('3× 401 během < 600 s → bez odpojení', not await revoked(r, R401, 100) and r.status == edge.ERROR, r.status)
+    check('4. 401 (rozpětí ≥ 600 s) → Revoked', await revoked(r, R401, 400))
+
+    r = runner()
+    await step(r, R401, 700)
+    await step(r, R401, 700)
+    async def down(path, body, token):
+        raise OSError('síť')
+    r._post = down
+    clock.t += 700
+    await r.tick()
+    r._post = post
+    check('výpadek sítě čítač 401 nenuluje (3. 401 po výpadku odpojí)', await revoked(r, R401, 700))
+
+    # nečitelná 200
+    FB = {'id': 'fb-1', 'validUntil': clock.t + 1e6, 'writes': NEUTRAL}
+    GOOD = (200, {'ok': True, 'serverTime': clock.t, 'nextPollS': 5, 'control': 'on', 'fallback': FB,
+                  'readPlan': PLAN, 'accepted': 1})
+    r = runner()
+    await step(r, GOOD)
+    before = (r.server_control, r.fallback and r.fallback['id'], r.plan, r.items, r.next_poll_s)
+    check('výchozí stav: řízení on, pojistka, plán', before[0] == 'on' and before[1] == 'fb-1' and before[2], before)
+    r._pending.append({'id': 'c1', 'ok': True})
+    for i in range(1, edge.BAD_RESP_N):
+        await step(r, (200, None))
+        now = (r.server_control, r.fallback and r.fallback['id'], r.plan, r.items, r.next_poll_s)
+        check(f'{i}. nečitelná 200 → řízení, pojistka, plán beze změny, kolo skončí chybou', now == before
+              and r.status == edge.ERROR and 'nejde přečíst' in r.last_error, (now, r.status, r.last_error))
+        if i == 1:
+            check('… odeslaný výsledek platí za doručený', posts[-1].get('results') and not r._pending, r._pending)
+    await step(r, (200, None))
+    check('5. nečitelná 200 v řadě → jako prázdná odpověď (řízení vypnuto)', r.server_control is None
+          and r.status == edge.ONLINE, (r.server_control, r.status))
+    await step(r, GOOD)
+    for _ in range(edge.BAD_RESP_N - 1):
+        await step(r, (200, None))
+    check('čitelná 200 čítač nuluje (po ní 4× nečitelná → řízení drží)', r.server_control == 'on', r.server_control)
+    await step(r, (200, None))
+    check('… a 5. v řadě od nuly zase platí jako prázdná', r.server_control is None, r.server_control)
 
 
 def cmd(cid, fc=16, addr=143, values=None, count=None, sn='SN1', ttl=10, **kw):
@@ -1008,11 +1106,9 @@ async def e2e(url, code, sn):
           (r.status, r.last_error, r.last_accepted, len(r.plan)))
     bad = edge.EdgeRunner(read_block=read_block, post=post, token='spatny-token', read_plan=res['readPlan'],
                           version='t', backend='t')
-    try:
-        await bad.tick()
-        check('E2E špatný token → Revoked', False)
-    except edge.Revoked:
-        check('E2E špatný token → Revoked', True)
+    await bad.tick()
+    check('E2E špatný token → 1. 401 klienta neodpojí (Revoked až po 3× a 10 min)', bad.status == edge.ERROR
+          and '401' in (bad.last_error or ''), (bad.status, bad.last_error))
 
 def mk_battery_plan(t0, pattern, pid='p#aaa', valid_s=3 * 3600, tz=None):
     """Neutrální plán jako ze serveru (deye/plan_neutral.py): sloty po 900 s od t0, okna ze shodných akcí."""
@@ -1129,6 +1225,7 @@ if __name__ == '__main__':
     ap.add_argument('--sn')
     a = ap.parse_args()
     asyncio.run(unit())
+    asyncio.run(auth_badresp())
     asyncio.run(control())
     asyncio.run(fallback())
     asyncio.run(proto2())
