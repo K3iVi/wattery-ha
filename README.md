@@ -145,6 +145,32 @@ spot.wattery.cz (jen čtení, stejným spojením, nic dalšího se nenastavuje):
 
 Bez zapnutého obchodování ve wattery jsou senzory výdělků nedostupné; lokální spojení to neovlivní.
 
+## Verze 0.8.0 — chytré spotřebiče (auto, wallbox)
+
+Každý chytrý spotřebič, který má ve wattery v Chytré spotřebě spínání **přes Home Assistant**, dostane binární
+senzor: u auta „<název>: teď nabíjet“, u ostatních „<název>: teď zapnout“. Zapnuto = plán wattery říká, že má
+spotřebič teď běžet (nejlevnější úseky dne). Atributy: `next_on` (začátek příštího úseku dnes), `windows`
+(naplánované úseky `start`–`end`, kWh), `stale` (plán je starý), `live` (spotřebič je ve wattery v režimu Ostře).
+Data jdou se stejným dotazem jako den a výdělky (á 5 min), takže začátek a konec úseku senzor ukáže až s
+několikaminutovým zpožděním. Spotřebič přidaný ve wattery později se objeví sám.
+
+Bez platného plánu (starší než 3 h) je senzor **vypnutý** (`stale: true`) — bez plánu se nic nezapíná. Když je
+server wattery nedostupný, je senzor nedostupný. Integrace nic nespíná sama; spínání si napojíte automatizací:
+
+```yaml
+automation:
+  - alias: Wallbox podle wattery
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.wattery_2400000001_auto_ted_nabijet
+    actions:
+      - action: "switch.turn_{{ 'on' if trigger.to_state.state == 'on' else 'off' }}"
+        target:
+          entity_id: switch.wallbox
+```
+
+(Nedostupný senzor tady wallbox vypne. Názvy entit si ověřte v Nastavení → Zařízení a služby → wattery.)
+
 ---
 
 ## English
@@ -198,6 +224,12 @@ for 3 hours; without a new one the entities become unavailable (fall back to sel
 (read-only): sensors *Trading gain last day / this month / total* and *Grid balance today* (CZK), and the
 `wattery.get_day` service (whole day per quarter-hour: prices, SOC, grid buy/sell, PV, load — plan and actual).
 
+**0.8.0 — smart appliances:** every smart appliance switched *via Home Assistant* in wattery gets a binary sensor
+*<name>: charge now* (EV) / *<name>: switch on now* — on when the wattery plan says it should run now (attributes
+`next_on`, `windows`, `stale`, `live`; same 5-minute fetch as the day data). Without a valid plan (older than 3 h)
+it is off; with the server unreachable it is unavailable. Nothing is switched by the integration — use your own
+automation (on → wallbox on, off → wallbox off).
+
 ## Vývoj
 
 - `python tests/test_edge.py` — testy jádra bez Home Assistantu (čtení, řízení, offline pojistka, shoda profilu se serverem,
@@ -211,5 +243,5 @@ for 3 hours; without a new one the entities become unavailable (fall back to sel
 - `<venv>/python tests/ha_core_plan.py` — plán baterie: senzor, kalendář, služba `wattery.get_plan`, obnova z HA
   Store, konec platnosti.
 - `<venv>/python tests/ha_core_day.py` — den a výdělky: senzory, služba `wattery.get_day`, server bez spotu
-  a nedostupný.
+  a nedostupný; chytré spotřebiče: binární senzory ze seznamu serveru, starý server bez seznamu.
 - `<venv>/python tests/ha_core_e2e.py <url> <kód> <sn>` — párování a čtení proti lokálnímu serveru.

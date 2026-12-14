@@ -126,6 +126,14 @@
         "name": "Grid balance today"
       }
     },
+    "binary_sensor": {
+      "appliance_ev": {
+        "name": "{name}: charge now"
+      },
+      "appliance": {
+        "name": "{name}: switch on now"
+      }
+    },
     "switch": {
       "control": {
         "name": "Control from wattery"

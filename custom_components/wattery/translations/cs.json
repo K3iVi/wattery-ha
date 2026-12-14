@@ -126,6 +126,14 @@
         "name": "Bilance se sítí dnes"
       }
     },
+    "binary_sensor": {
+      "appliance_ev": {
+        "name": "{name}: teď nabíjet"
+      },
+      "appliance": {
+        "name": "{name}: teď zapnout"
+      }
+    },
     "switch": {
       "control": {
         "name": "Řízení z wattery"

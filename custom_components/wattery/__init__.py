@@ -16,6 +16,9 @@ Plán baterie jako data (od 0.6.0): senzor „Plán baterie“ (akce teď), kale
 
 Den a výdělky (od 0.7.0, `day.py`): á 5 min graf dne jako na spot.wattery.cz a výdělky z obchodování — senzory
 výdělků a služba `wattery.get_day` (celý den po čtvrthodinách, např. pro kartu s grafem). Jen čtení.
+
+Chytré spotřebiče (od 0.8.0, `binary_sensor.py`): binární senzor „<název>: teď nabíjet / teď zapnout“ pro každý
+spotřebič se spínáním přes HA — ze stejné odpovědi serveru jako den. Jen čtení, spíná vlastní automatizace.
 """
 from __future__ import annotations
 
@@ -49,8 +52,8 @@ from .transport_modbus_tcp import ModbusTcp
 from .transport_solarman import SolarmanModbus
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.CALENDAR]
-READ_ONLY_PLATFORMS = [Platform.SENSOR, Platform.CALENDAR]   # entity jiné integrace: řídit se přes ně nedá → bez přepínače
+PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.CALENDAR, Platform.BINARY_SENSOR]
+READ_ONLY_PLATFORMS = [Platform.SENSOR, Platform.CALENDAR, Platform.BINARY_SENSOR]   # entity jiné integrace: řídit se přes ně nedá → bez přepínače
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 SERVICE_GET_PLAN = 'get_plan'
 SERVICE_GET_DAY = 'get_day'
